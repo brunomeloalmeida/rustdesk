@@ -1,0 +1,287 @@
+📋 ROADMAP COMPLETO - MODIFICAÇÃO DO CLIENTE
+Vou te dar os prompts na ordem certa para modificar o cliente.
+
+🎯 FASE 1: ATUALIZAR PROTOBUF
+Prompt 1 - Sincronizar libs/hbb_common
+Preciso sincronizar o protobuf do cliente RustDesk com o servidor modificado.
+
+CONTEXTO:
+Modifiquei o servidor RustDesk adicionando mensagens AuthRequest e AuthResponse no arquivo libs/hbb_common/protos/rendezvous.proto. Agora preciso que o CLIENTE tenha as mesmas mensagens.
+
+LOCALIZAÇÃO:
+- Cliente: /home/brunomelo/projects/rustdesk
+- Servidor: /home/brunomelo/projects/rustdesk-server
+
+TAREFA:
+Copiar o arquivo rendezvous.proto modificado do servidor para o cliente.
+
+ARQUIVO ORIGEM:
+/home/brunomelo/projects/rustdesk-server/libs/hbb_common/protos/rendezvous.proto
+
+ARQUIVO DESTINO:
+/home/brunomelo/projects/rustdesk/libs/hbb_common/protos/rendezvous.proto
+
+VERIFICAÇÃO:
+Após copiar, confirme que o arquivo contém:
+- message AuthRequest (com campos token, username, password)
+- message AuthResponse (com enum Result)
+- AuthRequest auth_request = 27 no RendezvousMessage
+- AuthResponse auth_response = 28 no RendezvousMessage
+
+Me retorne:
+1. Comando para copiar o arquivo
+2. Comando para verificar se copiou corretamente (diff ou grep)
+3. Se preciso recompilar algo após essa mudança
+
+🎯 FASE 2: MODIFICAR CÓDIGO RUST DO CLIENTE
+Prompt 2 - Adicionar constante do TOKEN
+Preciso adicionar constante de TOKEN no código Rust do cliente RustDesk.
+
+CONTEXTO:
+O cliente precisa enviar um token único (hardcoded) ao autenticar no servidor. Cada build do cliente terá um token diferente.
+
+ARQUIVO A MODIFICAR:
+src/common.rs (arquivo de funções comuns do cliente)
+
+TAREFA:
+Adicionar no INÍCIO do arquivo (após os imports):
+
+// Token único do cliente (customizado por build)
+pub const CLIENT_AUTH_TOKEN: &str = "TOKEN_PLACEHOLDER_CHANGE_ME";
+
+IMPORTANTE:
+- Usar exatamente este nome: CLIENT_AUTH_TOKEN
+- Valor padrão: "TOKEN_PLACEHOLDER_CHANGE_ME"
+- Comentário explicativo
+- Será modificado antes de cada build para cliente específico
+
+VERIFICAÇÃO:
+Confirme que:
+1. A constante é pública (pub const)
+2. Tipo é &str
+3. Está acessível de outros módulos
+
+Me retorne:
+1. Diff mostrando a adição
+2. Como acessar essa constante de outro arquivo (exemplo: use crate::common::CLIENT_AUTH_TOKEN)
+
+Prompt 3 - Modificar rendezvous_mediator.rs
+Preciso modificar o cliente RustDesk para enviar AuthRequest antes de RegisterPk.
+
+CONTEXTO:
+O cliente atualmente conecta no servidor e envia RegisterPk direto. Preciso que ANTES disso, ele envie AuthRequest com token, username e password.
+
+ARQUIVO A MODIFICAR:
+src/rendezvous_mediator.rs
+
+ESTRUTURA ATUAL (aproximada):
+O arquivo tem uma struct RendezvousMediator que gerencia conexão ao servidor. Em algum lugar ele envia RegisterPk.
+
+TAREFA:
+1. Importar as novas mensagens:
+   use hbb_common::rendezvous_proto::{AuthRequest, AuthResponse, auth_response};
+
+2. Importar o token:
+   use crate::common::CLIENT_AUTH_TOKEN;
+
+3. Localizar onde envia RegisterPk (procure por "register_pk" ou "RegisterPk")
+
+4. ANTES de enviar RegisterPk, adicionar:
+   - Criar AuthRequest com:
+     * token: CLIENT_AUTH_TOKEN
+     * username: (recebido como parâmetro - vamos passar do Flutter)
+     * password: (recebido como parâmetro - vamos passar do Flutter)
+   - Enviar AuthRequest
+   - Aguardar AuthResponse
+   - Se AuthResponse.result == OK: continuar com RegisterPk
+   - Se AuthResponse.result != OK: retornar erro com mensagem
+
+5. Modificar assinatura da função que envia RegisterPk para receber:
+   - username: String
+   - password: String
+
+IMPORTANTE:
+- Manter toda lógica existente de RegisterPk
+- Apenas ADICIONAR AuthRequest antes
+- Não quebrar fluxo atual
+- Adicionar logs para debug
+
+INFORMAÇÕES ÚTEIS:
+- Protocolo usa mesma estrutura do servidor
+- Mensagens são serializadas com protobuf
+- Usa TcpStream ou similar
+
+Me retorne:
+1. Localização exata onde enviar AuthRequest (linha aproximada ou nome da função)
+2. Código completo da modificação
+3. Como passar username/password dessa função para cima (qual struct/método precisa modificar)
+
+🎯 FASE 3: MODIFICAR FLUTTER (INTERFACE)
+Prompt 4 - Criar tela de login
+Preciso criar tela de login no cliente RustDesk (Flutter).
+
+CONTEXTO:
+O app precisa mostrar tela de login ANTES da tela principal, solicitando username e password do usuário.
+
+LOCALIZAÇÃO:
+flutter/lib/
+
+TAREFA:
+Criar novo arquivo: flutter/lib/pages/login_page.dart
+
+REQUISITOS DA TELA:
+
+1. LAYOUT:
+   - Logo RustDesk no topo (se disponível em assets)
+   - Campo de texto: "Usuário"
+   - Campo de senha: "Senha" (obscurecido)
+   - Botão: "Entrar"
+   - Indicador de loading durante autenticação
+   - Área para mostrar erros (texto vermelho)
+
+2. VALIDAÇÃO:
+   - Campos não podem estar vazios
+   - Mostrar erro se vazio ao tentar enviar
+
+3. COMPORTAMENTO:
+   - Ao clicar "Entrar":
+     * Desabilitar botão
+     * Mostrar loading
+     * Chamar função de autenticação (Rust via FFI)
+     * Se sucesso: navegar para tela principal
+     * Se erro: mostrar mensagem de erro, reabilitar botão
+
+4. ESTILO:
+   - Seguir padrão visual do RustDesk existente
+   - Layout centralizado
+   - Responsivo
+   - Cores do tema do app
+
+COMUNICAÇÃO COM RUST:
+A tela deve chamar algo como:
+```dart
+final result = await platform.authenticate(username, password);
+```
+
+Onde platform é o bridge FFI que vamos configurar depois.
+
+ESTADOS:
+- idle: aguardando input
+- loading: autenticando
+- error: erro de autenticação
+- success: autenticado (navega para próxima tela)
+
+Me retorne:
+1. Código completo de login_page.dart
+2. Imports necessários
+3. Como integrar no fluxo do app (próximo passo)
+
+Prompt 5 - Integrar login no main.dart
+Preciso integrar a tela de login no fluxo inicial do app RustDesk.
+
+CONTEXTO:
+Criei uma LoginPage. Agora preciso que ela seja a PRIMEIRA tela ao abrir o app.
+
+ARQUIVO A MODIFICAR:
+flutter/lib/main.dart
+
+ESTRUTURA ATUAL:
+O main.dart define a home page inicial do app.
+
+TAREFA:
+1. Importar LoginPage:
+   import 'pages/login_page.dart';
+
+2. Modificar MaterialApp/GetMaterialApp para:
+   - initialRoute: '/login'
+   - routes: {
+       '/login': (context) => LoginPage(),
+       '/home': (context) => [tela principal atual],
+     }
+
+3. Ou se usa home: diretamente:
+   - Mudar de: home: HomePage()
+   - Para: home: LoginPage()
+
+4. Após login bem-sucedido, LoginPage navega para:
+   Navigator.pushReplacementNamed(context, '/home');
+
+IMPORTANTE:
+- Não quebrar fluxo existente
+- Tela principal só acessível após login
+- Login substitui tela (não empilha) - usar pushReplacement
+
+Me retorne:
+1. Diff do main.dart
+2. Como ficou o fluxo de navegação
+3. Se precisa modificar algum outro arquivo de routing
+
+Prompt 6 - Criar bridge FFI para autenticação
+Preciso criar bridge entre Flutter e Rust para passar credenciais de autenticação.
+
+CONTEXTO:
+A LoginPage (Flutter) precisa chamar função Rust que autentica no servidor.
+
+ARQUIVOS A MODIFICAR:
+1. flutter/lib/models/platform_model.dart (Flutter)
+2. src/flutter_ffi.rs (Rust)
+
+TAREFA FLUTTER (platform_model.dart):
+
+Adicionar método:
+```dart
+Future<Map<String, dynamic>> authenticate(String username, String password) async {
+  return await _channel.invokeMethod('authenticate', {
+    'username': username,
+    'password': password,
+  });
+}
+```
+
+TAREFA RUST (flutter_ffi.rs):
+
+1. Adicionar handler para método 'authenticate':
+   - Recebe username e password
+   - Chama função de autenticação (do rendezvous_mediator modificado)
+   - Retorna:
+     * success: true/false
+     * message: mensagem de erro ou sucesso
+
+2. Estrutura aproximada:
+```rust
+"authenticate" => {
+    let username = args["username"].as_str()?;
+    let password = args["password"].as_str()?;
+    
+    // Chamar autenticação
+    let result = authenticate_with_server(username, password).await;
+    
+    // Retornar resultado para Flutter
+    json!({
+        "success": result.is_ok(),
+        "message": result.unwrap_or_else(|e| e.to_string())
+    })
+}
+```
+
+IMPORTANTE:
+- Usar padrão existente de FFI do RustDesk
+- Manter async/await correto
+- Tratamento de erros robusto
+- Logs para debug
+
+VERIFICAÇÃO:
+Depois dessa modificação, LoginPage pode chamar:
+```dart
+final result = await platform.authenticate("admin", "senha123");
+if (result['success']) {
+  // Login OK
+} else {
+  // Mostrar result['message']
+}
+```
+
+Me retorne:
+1. Código Flutter (platform_model.dart)
+2. Código Rust (flutter_ffi.rs)
+3. Como testar essa integração

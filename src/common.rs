@@ -8,6 +8,9 @@ use std::{
 
 use serde_json::{json, Map, Value};
 
+// Token único do cliente (customizado por build)
+pub const CLIENT_AUTH_TOKEN: &str = "TOKEN_TESTE_123";
+
 #[cfg(not(target_os = "ios"))]
 use hbb_common::whoami;
 use hbb_common::{

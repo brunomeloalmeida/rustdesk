@@ -28,6 +28,7 @@ use hbb_common::{
 
 use crate::{
     check_port,
+    common::CLIENT_AUTH_TOKEN,
     server::{check_zombie, new as new_server, ServerPtr},
 };
 
@@ -47,6 +48,9 @@ pub struct RendezvousMediator {
     host: String,
     host_prefix: String,
     keep_alive: i32,
+    username: String,
+    password: String,
+    authenticated: bool,
 }
 
 impl RendezvousMediator {
@@ -162,6 +166,9 @@ impl RendezvousMediator {
             host: host.clone(),
             host_prefix: Self::get_host_prefix(&host),
             keep_alive: crate::DEFAULT_KEEP_ALIVE,
+            username: Config::get_option("username"),
+            password: Config::get_option("password"),
+            authenticated: false,
         };
 
         let mut timer = crate::rustdesk_interval(interval(crate::TIMER_OUT));
@@ -274,6 +281,14 @@ impl RendezvousMediator {
         update_latency: &mut impl FnMut(),
     ) -> ResultType<()> {
         match msg {
+            Some(rendezvous_message::Union::AuthResponse(auth_resp)) => {
+                log::info!("AuthResponse received from {}", self.host);
+                self.handle_auth_response(auth_resp).await?;
+                // After successful authentication, send RegisterPk
+                if self.authenticated {
+                    self.register_pk(sink).await?;
+                }
+            }
             Some(rendezvous_message::Union::RegisterPeerResponse(rpr)) => {
                 update_latency();
                 if rpr.request_pk {
@@ -349,6 +364,9 @@ impl RendezvousMediator {
             host: host.clone(),
             host_prefix: Self::get_host_prefix(&host),
             keep_alive: crate::DEFAULT_KEEP_ALIVE,
+            username: Config::get_option("username"),
+            password: Config::get_option("password"),
+            authenticated: false,
         };
         let mut timer = crate::rustdesk_interval(interval(crate::TIMER_OUT));
         let mut last_register_sent: Option<Instant> = None;
@@ -387,7 +405,12 @@ impl RendezvousMediator {
                     if (!Config::get_key_confirmed() ||
                         !Config::get_host_key_confirmed(&rz.host_prefix)) &&
                         last_register_sent.map(|x| x.elapsed().as_millis() as i64).unwrap_or(REG_INTERVAL) >= REG_INTERVAL {
-                        rz.register_pk(Sink::Stream(&mut conn)).await?;
+                        // Send authentication first if not authenticated
+                        if !rz.authenticated {
+                            rz.authenticate(Sink::Stream(&mut conn)).await?;
+                        } else {
+                            rz.register_pk(Sink::Stream(&mut conn)).await?;
+                        }
                         last_register_sent = Some(Instant::now());
                     }
                 }
@@ -676,6 +699,53 @@ impl RendezvousMediator {
         Ok(())
     }
 
+    async fn authenticate(&mut self, socket: Sink<'_>) -> ResultType<()> {
+        log::info!("Sending AuthRequest to {}", self.host);
+        
+        // Create AuthRequest with client token
+        let mut msg_out = Message::new();
+        msg_out.set_auth_request(AuthRequest {
+            token: CLIENT_AUTH_TOKEN.to_string(),
+            username: self.username.clone(),
+            password: self.password.clone(),
+            ..Default::default()
+        });
+        socket.send(&msg_out).await?;
+        
+        log::debug!("AuthRequest sent, waiting for AuthResponse");
+        Ok(())
+    }
+
+    async fn handle_auth_response(&mut self, resp: AuthResponse) -> ResultType<()> {
+        match resp.result.enum_value() {
+            Ok(auth_response::Result::OK) => {
+                log::info!("Authentication successful for {}", self.host);
+                self.authenticated = true;
+                Ok(())
+            }
+            Ok(auth_response::Result::INVALID_TOKEN) => {
+                log::error!("Authentication failed: Invalid token");
+                bail!("Invalid authentication token")
+            }
+            Ok(auth_response::Result::INVALID_CREDENTIALS) => {
+                log::error!("Authentication failed: Invalid credentials");
+                bail!("Invalid username or password")
+            }
+            Ok(auth_response::Result::INACTIVE_USER) => {
+                log::error!("Authentication failed: Inactive user");
+                bail!("User account is inactive")
+            }
+            Ok(auth_response::Result::SERVER_ERROR) => {
+                log::error!("Authentication failed: Server error");
+                bail!("Server error during authentication")
+            }
+            _ => {
+                log::error!("Authentication failed: Unknown error");
+                bail!("Unknown authentication error")
+            }
+        }
+    }
+
     async fn register_pk(&mut self, socket: Sink<'_>) -> ResultType<()> {
         let mut msg_out = Message::new();
         let pk = Config::get_key_pair().1;
@@ -713,6 +783,24 @@ impl RendezvousMediator {
             return Ok(());
         }
         drop(solving);
+        
+        // Send authentication first if not authenticated
+        if !self.authenticated {
+            // Only attempt authentication if credentials are configured
+            let username = Config::get_option("username");
+            let password = Config::get_option("password");
+            
+            if !username.is_empty() && !password.is_empty() {
+                log::info!("Initiating authentication before register_peer");
+                self.authenticate(socket).await?;
+                // Note: AuthResponse handler will call register_pk after successful auth
+                return Ok(());
+            } else {
+                log::debug!("Skipping authentication - no credentials configured");
+                // Continue without authentication
+            }
+        }
+        
         if !Config::get_key_confirmed() || !Config::get_host_key_confirmed(&self.host_prefix) {
             log::info!(
                 "register_pk of {} due to key not confirmed",

@@ -1048,6 +1048,219 @@ pub fn main_get_license() -> String {
     get_license()
 }
 
+pub fn main_authenticate(username: String, password: String) -> String {
+    log::info!("main_authenticate called for user: {}", username);
+    
+    use hbb_common::tokio;
+    
+    // Validate input
+    if username.trim().is_empty() {
+        let response = serde_json::json!({
+            "success": false,
+            "message": "Username cannot be empty"
+        });
+        return response.to_string();
+    }
+    
+    if password.trim().is_empty() {
+        let response = serde_json::json!({
+            "success": false,
+            "message": "Password cannot be empty"
+        });
+        return response.to_string();
+    }
+    
+    // Try to authenticate with server synchronously
+    let result = std::thread::spawn(move || {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            authenticate_with_server(username, password).await
+        })
+    }).join();
+    
+    match result {
+        Ok(Ok(())) => {
+            log::info!("Authentication successful");
+            let response = serde_json::json!({
+                "success": true,
+                "message": "Authentication successful"
+            });
+            response.to_string()
+        }
+        Ok(Err(e)) => {
+            log::error!("Authentication failed: {}", e);
+            let response = serde_json::json!({
+                "success": false,
+                "message": e
+            });
+            response.to_string()
+        }
+        Err(_) => {
+            log::error!("Authentication thread panicked");
+            let response = serde_json::json!({
+                "success": false,
+                "message": "Internal error during authentication"
+            });
+            response.to_string()
+        }
+    }
+}
+
+async fn authenticate_with_server(username: String, password: String) -> Result<(), String> {
+    use hbb_common::config::Config;
+    use hbb_common::protobuf::Message as _;
+    use hbb_common::rendezvous_proto::*;
+    use hbb_common::tokio::net::TcpStream;
+    use hbb_common::tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use hbb_common::tokio::time::{timeout, Duration};
+    use crate::common::CLIENT_AUTH_TOKEN;
+    
+    // Get rendezvous server address
+    let server = Config::get_rendezvous_server();
+    if server.is_empty() {
+        return Err("Rendezvous server not configured".to_string());
+    }
+    
+    log::info!("Connecting to rendezvous server: {}", server);
+    
+    // Connect to server with timeout
+    let mut stream = match timeout(Duration::from_secs(5), TcpStream::connect(&server)).await {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => {
+            return Err(format!("Failed to connect to server: {}", e));
+        }
+        Err(_) => {
+            return Err("Connection timeout".to_string());
+        }
+    };
+    
+    // Create AuthRequest
+    let mut msg = RendezvousMessage::new();
+    msg.set_auth_request(AuthRequest {
+        token: CLIENT_AUTH_TOKEN.to_string(),
+        username: username.clone(),
+        password: password.clone(),
+        ..Default::default()
+    });
+    
+    // Serialize message
+    let bytes = msg.write_to_bytes()
+        .map_err(|e| format!("Failed to serialize message: {}", e))?;
+    let len = bytes.len();
+    
+    log::info!("Sending auth request ({} bytes)", len);
+    
+    // Send message using BytesCodec protocol (same as test_server.rs)
+    if len <= 0x3F {
+        // 1 byte header
+        stream.write_u8((len << 2) as u8).await
+            .map_err(|e| format!("Write error: {}", e))?;
+    } else if len <= 0x3FFF {
+        // 2 bytes header
+        let encoded = ((len << 2) | 1) as u16;
+        stream.write_u16_le(encoded).await
+            .map_err(|e| format!("Write error: {}", e))?;
+    } else if len <= 0x3FFFFF {
+        // 3 bytes header
+        let encoded = ((len << 2) | 2) as u32;
+        stream.write_u8((encoded & 0xFF) as u8).await
+            .map_err(|e| format!("Write error: {}", e))?;
+        stream.write_u8(((encoded >> 8) & 0xFF) as u8).await
+            .map_err(|e| format!("Write error: {}", e))?;
+        stream.write_u8(((encoded >> 16) & 0xFF) as u8).await
+            .map_err(|e| format!("Write error: {}", e))?;
+    } else {
+        // 4 bytes header
+        let encoded = ((len << 2) | 3) as u32;
+        stream.write_u32_le(encoded).await
+            .map_err(|e| format!("Write error: {}", e))?;
+    }
+    
+    // Send message bytes
+    stream.write_all(&bytes).await
+        .map_err(|e| format!("Write error: {}", e))?;
+    stream.flush().await
+        .map_err(|e| format!("Flush error: {}", e))?;
+    
+    log::info!("Auth request sent, waiting for response...");
+    
+    // Receive response using BytesCodec protocol
+    let first_byte = match timeout(Duration::from_secs(10), stream.read_u8()).await {
+        Ok(Ok(b)) => b,
+        Ok(Err(e)) => return Err(format!("Read error: {}", e)),
+        Err(_) => return Err("Timeout waiting for response".to_string()),
+    };
+    
+    let head_len = ((first_byte & 0x3) + 1) as usize;
+    let mut len_bytes = vec![first_byte];
+    
+    // Read rest of header
+    for _ in 1..head_len {
+        let byte = stream.read_u8().await
+            .map_err(|e| format!("Read error: {}", e))?;
+        len_bytes.push(byte);
+    }
+    
+    // Decode length
+    let mut response_len = len_bytes[0] as usize;
+    if head_len > 1 {
+        response_len |= (len_bytes[1] as usize) << 8;
+    }
+    if head_len > 2 {
+        response_len |= (len_bytes[2] as usize) << 16;
+    }
+    if head_len > 3 {
+        response_len |= (len_bytes[3] as usize) << 24;
+    }
+    response_len >>= 2;
+    
+    if response_len > 1024 * 1024 {
+        return Err("Response too large".to_string());
+    }
+    
+    log::info!("Reading response ({} bytes)", response_len);
+    
+    // Read message bytes
+    let mut response_bytes = vec![0u8; response_len];
+    stream.read_exact(&mut response_bytes).await
+        .map_err(|e| format!("Read error: {}", e))?;
+    
+    // Parse response
+    let response_msg = RendezvousMessage::parse_from_bytes(&response_bytes)
+        .map_err(|e| format!("Failed to parse response: {}", e))?;
+    
+    if response_msg.has_auth_response() {
+        let resp = response_msg.auth_response();
+        log::info!("Auth response: {:?} - {}", resp.result.enum_value_or_default(), resp.message);
+        
+        match resp.result.enum_value() {
+            Ok(auth_response::Result::OK) => {
+                // Save credentials on success
+                Config::set_option("username".to_string(), username);
+                Config::set_option("password".to_string(), password);
+                Ok(())
+            }
+            Ok(auth_response::Result::INVALID_CREDENTIALS) => {
+                Err("Invalid username or password".to_string())
+            }
+            Ok(auth_response::Result::INVALID_TOKEN) => {
+                Err("Invalid client token".to_string())
+            }
+            Ok(auth_response::Result::INACTIVE_USER) => {
+                Err("User account is inactive".to_string())
+            }
+            Ok(auth_response::Result::SERVER_ERROR) => {
+                Err(format!("Server error: {}", resp.message))
+            }
+            _ => {
+                Err("Unknown authentication error".to_string())
+            }
+        }
+    } else {
+        Err("Server sent unexpected response".to_string())
+    }
+}
+
 pub fn main_get_version() -> String {
     get_version()
 }

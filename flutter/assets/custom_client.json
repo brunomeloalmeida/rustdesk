@@ -1,0 +1,5 @@
+{
+  "rendezvous_server": "127.0.0.1:21116",
+  "api_server": "http://127.0.0.1:21114",
+  "key": "TOKEN_TESTE_123"
+}

@@ -1,0 +1,6 @@
+rust_input: crate::flutter_ffi
+rust_root: .
+dart_output: flutter/lib/generated_bridge.dart
+c_output: flutter/linux/generated_bridge.h
+llvm_path:
+  - C:\Program Files\LLVM

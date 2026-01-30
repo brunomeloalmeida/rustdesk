@@ -25,6 +25,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'common.dart';
 import 'consts.dart';
+import 'pages/login_page.dart';
 import 'mobile/pages/home_page.dart';
 import 'mobile/pages/server_page.dart';
 import 'models/platform_model.dart';
@@ -135,6 +136,12 @@ Future<void> initEnv(String appType) async {
 void runMainApp(bool startService) async {
   // register uni links
   await initEnv(kAppTypeMain);
+  
+  // Clear saved authentication credentials on startup
+  // Force login every time the app opens
+  bind.mainSetOption(key: 'username', value: '');
+  bind.mainSetOption(key: 'password', value: '');
+  
   checkUpdate();
   // trigger connection status updater
   await bind.mainCheckConnectStatus();
@@ -505,11 +512,21 @@ class _AppState extends State<App> with WidgetsBindingObserver {
           theme: MyTheme.lightTheme,
           darkTheme: MyTheme.darkTheme,
           themeMode: MyTheme.currentThemeMode(),
-          home: isDesktop
-              ? const DesktopTabPage()
-              : isWeb
-                  ? WebHomePage()
-                  : HomePage(),
+          initialRoute: '/login',
+          getPages: [
+            GetPage(
+              name: '/login',
+              page: () => const LoginPage(),
+            ),
+            GetPage(
+              name: '/home',
+              page: () => isDesktop
+                  ? const DesktopTabPage()
+                  : isWeb
+                      ? WebHomePage()
+                      : HomePage(),
+            ),
+          ],
           localizationsDelegates: const [
             GlobalMaterialLocalizations.delegate,
             GlobalWidgetsLocalizations.delegate,
