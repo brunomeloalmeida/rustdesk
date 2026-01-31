@@ -8,8 +8,32 @@ use std::{
 
 use serde_json::{json, Map, Value};
 
-// Token único do cliente (customizado por build)
-pub const CLIENT_AUTH_TOKEN: &str = "TOKEN_TESTE_123";
+// ═══════════════════════════════════════════════════════════════════════════
+// CONFIGURAÇÃO DO SERVIDOR - Carregada de arquivo externo
+// ═══════════════════════════════════════════════════════════════════════════
+lazy_static::lazy_static! {
+    /// Configuração do servidor RustDesk carregada do arquivo externo rustdesk_config.json
+    /// Esta configuração é carregada uma única vez na inicialização do programa
+    pub static ref SERVER_CONFIG: crate::config_loader::ServerConfig = {
+        match crate::config_loader::load_config() {
+            Ok(config) => {
+                println!("✅ Configuração do servidor carregada com sucesso");
+                config
+            },
+            Err(e) => {
+                eprintln!("\n╔════════════════════════════════════════════════════════════════╗");
+                eprintln!("║  ❌ ERRO AO CARREGAR CONFIGURAÇÃO                             ║");
+                eprintln!("╚════════════════════════════════════════════════════════════════╝");
+                eprintln!("\n{}", e);
+                eprintln!("\n📁 Verifique o arquivo 'rustdesk_config.json'");
+                eprintln!("   Local: {}\n", crate::config_loader::get_config_path().display());
+                
+                // Encerra o programa se não conseguir carregar a configuração
+                std::process::exit(1);
+            }
+        }
+    };
+}
 
 #[cfg(not(target_os = "ios"))]
 use hbb_common::whoami;
@@ -125,6 +149,9 @@ impl Drop for SimpleCallOnReturn {
 }
 
 pub fn global_init() -> bool {
+    // Aplica configurações do arquivo externo no sistema RustDesk
+    apply_server_config();
+    
     #[cfg(target_os = "linux")]
     {
         if !crate::platform::linux::is_x11() {
@@ -133,6 +160,43 @@ pub fn global_init() -> bool {
     }
     true
 }
+
+/// Aplica as configurações carregadas do arquivo externo no sistema Config do RustDesk
+pub fn apply_server_config() {
+    use hbb_common::config::{Config, keys};
+    
+    let config = &*SERVER_CONFIG;
+    
+    // Define o servidor rendezvous customizado
+    let rendezvous_full = format!("{}:{}", config.rendezvous_server, config.rendezvous_port);
+    Config::set_option("custom-rendezvous-server".to_string(), rendezvous_full);
+    
+    // Define o servidor relay
+    Config::set_option(keys::OPTION_RELAY_SERVER.to_string(), config.relay_server.clone());
+    
+    // Define o servidor API (se configurado)
+    if !config.api_server.is_empty() {
+        Config::set_option("api-server".to_string(), config.api_server.clone());
+    }
+    
+    // Define a chave pública (se configurada)
+    if !config.public_key.is_empty() {
+        Config::set_option("key".to_string(), config.public_key.clone());
+    }
+    
+    log::info!("Configuração do servidor aplicada:");
+    log::info!("  Rendezvous: {}:{}", config.rendezvous_server, config.rendezvous_port);
+    log::info!("  Relay: {}", config.relay_server);
+    if !config.api_server.is_empty() {
+        log::info!("  API: {}", config.api_server);
+    }
+}
+
+/// Obtém o token de autenticação configurado
+pub fn get_auth_token() -> String {
+    SERVER_CONFIG.token.clone()
+}
+
 
 pub fn global_clean() {}
 

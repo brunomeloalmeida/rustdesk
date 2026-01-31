@@ -136,12 +136,6 @@ Future<void> initEnv(String appType) async {
 void runMainApp(bool startService) async {
   // register uni links
   await initEnv(kAppTypeMain);
-  
-  // Clear saved authentication credentials on startup
-  // Force login every time the app opens
-  bind.mainSetOption(key: 'username', value: '');
-  bind.mainSetOption(key: 'password', value: '');
-  
   checkUpdate();
   // trigger connection status updater
   await bind.mainCheckConnectStatus();

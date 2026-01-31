@@ -1113,7 +1113,7 @@ async fn authenticate_with_server(username: String, password: String) -> Result<
     use hbb_common::tokio::net::TcpStream;
     use hbb_common::tokio::io::{AsyncReadExt, AsyncWriteExt};
     use hbb_common::tokio::time::{timeout, Duration};
-    use crate::common::CLIENT_AUTH_TOKEN;
+    use crate::common::get_auth_token;
     
     // Get rendezvous server address
     let server = Config::get_rendezvous_server();
@@ -1134,10 +1134,10 @@ async fn authenticate_with_server(username: String, password: String) -> Result<
         }
     };
     
-    // Create AuthRequest
+    // Create AuthRequest with token from config file
     let mut msg = RendezvousMessage::new();
     msg.set_auth_request(AuthRequest {
-        token: CLIENT_AUTH_TOKEN.to_string(),
+        token: get_auth_token(),
         username: username.clone(),
         password: password.clone(),
         ..Default::default()

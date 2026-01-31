@@ -23,6 +23,10 @@ src/bridge_generated.io.rs
 *deb
 rustdesk
 *.cache
+
+# Arquivo de configuração com dados sensíveis
+rustdesk_config.json
+
 # appimage
 appimage/AppDir
 appimage/*.AppImage

@@ -28,7 +28,7 @@ use hbb_common::{
 
 use crate::{
     check_port,
-    common::CLIENT_AUTH_TOKEN,
+    common::get_auth_token,
     server::{check_zombie, new as new_server, ServerPtr},
 };
 
@@ -702,10 +702,10 @@ impl RendezvousMediator {
     async fn authenticate(&mut self, socket: Sink<'_>) -> ResultType<()> {
         log::info!("Sending AuthRequest to {}", self.host);
         
-        // Create AuthRequest with client token
+        // Create AuthRequest with client token from config file
         let mut msg_out = Message::new();
         msg_out.set_auth_request(AuthRequest {
-            token: CLIENT_AUTH_TOKEN.to_string(),
+            token: get_auth_token(),
             username: self.username.clone(),
             password: self.password.clone(),
             ..Default::default()

@@ -7,6 +7,10 @@ pub use platform::{
     set_cursor_pos, start_os_service,
 };
 #[cfg(not(any(target_os = "ios")))]
+mod config_loader;
+#[cfg(not(any(target_os = "ios")))]
+pub use config_loader::*;
+#[cfg(not(any(target_os = "ios")))]
 /// cbindgen:ignore
 mod server;
 #[cfg(not(any(target_os = "ios")))]

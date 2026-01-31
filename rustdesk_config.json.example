@@ -1,0 +1,8 @@
+{
+  "rendezvous_server": "rustdesk.rcpconsultoria.net",
+  "rendezvous_port": 21116,
+  "relay_server": "rustdesk.rcpconsultoria.net:21117",
+  "api_server": "https://rustdesk.rcpconsultoria.net",
+  "public_key": "eljUrY++xbbrHDN+txr1MirWhhNIK5lPrQHgQW3Cykc=",
+  "token": "TOKEN_EXEMPLO_12345678"
+}

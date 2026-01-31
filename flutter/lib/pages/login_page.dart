@@ -94,7 +94,7 @@ class _LoginPageState extends State<LoginPage> {
   Future<bool> _authenticate(String username, String password) async {
     try {
       // Call the Rust FFI authenticate method
-      final resultJson = await platformFFI.ffiBind.mainAuthenticate(
+      final resultJson = await bind.mainAuthenticate(
         username: username,
         password: password,
       );
